@@ -1,0 +1,6 @@
+/build/
+/chatpage/build/
+/.qtcreator/
+*.user
+*.pro.user
+CMakeUserPresets.json
