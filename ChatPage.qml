@@ -23,6 +23,7 @@ Item {
     property int scrollToBottomToken: 0
     property var currentRoom: ({})
     property var currentMessages: []
+    property var pendingSendCompletions: []
 
     property var roomsData: [
         {
@@ -162,6 +163,7 @@ Item {
         var room = Object.assign({}, roomsData[index])
         room.unread = 0
         replaceRoom(index, room)
+        requestScrollToBottom(index)
 
         if (compactMode)
             roomListVisible = false
@@ -279,12 +281,14 @@ Item {
     }
 
     function scheduleSendCompletion(messageId, failed) {
-        var timer = Qt.createQmlObject('import QtQuick; Timer { interval: 850; repeat: false }', chatPage)
-        timer.triggered.connect(function () {
-            chatPage.finalizeSendState(messageId, failed)
-            timer.destroy()
+        var jobs = pendingSendCompletions.slice()
+        jobs.push({
+            messageId: messageId,
+            failed: failed,
+            dueAt: Date.now() + 850
         })
-        timer.start()
+        pendingSendCompletions = jobs
+        sendCompletionTimer.start()
     }
 
     function sendAttachment(kind, fileUrl, fileName) {
@@ -298,6 +302,7 @@ Item {
         replaceRoom(currentRoomIndex, room)
         var messageId = nextMessageId
         appendMessage(currentRoomIndex, "你", "self", meta, "", kind, fileName, fileUrl, replyTo, "sending")
+        requestScrollToBottom(currentRoomIndex)
         scheduleSendCompletion(messageId, shouldFailOutgoing("", fileName))
     }
 
@@ -362,6 +367,7 @@ Item {
         var shouldFail = shouldFailOutgoing(text.trim(), "")
         appendMessage(currentRoomIndex, "你", "self", "发送", text.trim(), "text", "", "", replyTo)
         var messageId = nextMessageId - 1
+        requestScrollToBottom(currentRoomIndex)
         updateMessageInCurrentRoom(messageId, function (message) {
             message.sendState = "sending"
         })
@@ -421,6 +427,29 @@ Item {
         interval: 450
         repeat: false
         onTriggered: chatPage.triggerTyping()
+    }
+
+    Timer {
+        id: sendCompletionTimer
+        interval: 100
+        repeat: true
+        running: false
+        onTriggered: {
+            var now = Date.now()
+            var pending = []
+
+            for (var i = 0; i < chatPage.pendingSendCompletions.length; ++i) {
+                var job = chatPage.pendingSendCompletions[i]
+                if (job.dueAt <= now)
+                    chatPage.finalizeSendState(job.messageId, job.failed)
+                else
+                    pending.push(job)
+            }
+
+            chatPage.pendingSendCompletions = pending
+            if (pending.length === 0)
+                stop()
+        }
     }
 
     Rectangle {

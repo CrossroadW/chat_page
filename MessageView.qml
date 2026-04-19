@@ -77,7 +77,7 @@ Rectangle {
         var lastMessage = count > 0 ? messages[count - 1] : null
         var appended = count > lastKnownCount
         var appendedCount = appended ? count - lastKnownCount : 0
-        var shouldStickBottom = followBottomTicks > 0 || atBottom || (lastMessage && lastMessage.role === "self")
+        var shouldStickBottom = followBottomTicks > 0 || atBottom
 
         if (appended && !shouldStickBottom && lastMessage && lastMessage.role !== "self") {
             pendingNewMessageCount += appendedCount
