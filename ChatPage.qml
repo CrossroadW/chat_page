@@ -24,6 +24,7 @@ Item {
     property var currentRoom: ({})
     property var currentMessages: []
     property var pendingSendCompletions: []
+    property var pendingAutoReplies: []
 
     property var roomsData: [
         {
@@ -163,7 +164,6 @@ Item {
         var room = Object.assign({}, roomsData[index])
         room.unread = 0
         replaceRoom(index, room)
-        requestScrollToBottom(index)
 
         if (compactMode)
             roomListVisible = false
@@ -267,7 +267,6 @@ Item {
             room.unread = (room.unread || 0) + 1
 
         replaceRoom(roomIndex, room)
-        requestScrollToBottom(roomIndex)
     }
 
     function shouldFailOutgoing(text, attachmentName) {
@@ -373,7 +372,7 @@ Item {
         })
         scheduleSendCompletion(messageId, shouldFail)
         if (!shouldFail)
-            autoReplyTimer.restart()
+            scheduleAutoReplies()
     }
 
     function retryMessage(messageId) {
@@ -383,7 +382,7 @@ Item {
         scheduleSendCompletion(messageId, false)
     }
 
-    function sendDemoReply() {
+    function scheduleAutoReplies() {
         if (!roomsData.length)
             return
 
@@ -392,12 +391,39 @@ Item {
         if (!replies.length)
             return
 
-        var reply = replies[Math.floor(Math.random() * replies.length)]
+        var burstCount = Math.min(replies.length, 2 + Math.floor(Math.random() * 2))
+        var queue = []
+
+        for (var i = 0; i < burstCount; ++i)
+            queue.push(replies[Math.floor(Math.random() * replies.length)])
+
+        pendingAutoReplies = queue
+        triggerTyping()
+        autoReplyTimer.interval = 1200
+        autoReplyTimer.restart()
+    }
+
+    function sendDemoReply() {
+        if (!roomsData.length)
+            return
+
+        var room = roomsData[currentRoomIndex]
+        if (!pendingAutoReplies.length)
+            return
+
+        var queue = pendingAutoReplies.slice()
+        var reply = queue.shift()
+        pendingAutoReplies = queue
         appendMessage(currentRoomIndex, room.autoReplySender || "助手", "other", room.autoReplyMeta || "回复", reply, "text", "", "", null, "sent")
 
         var updatedRoom = Object.assign({}, roomsData[currentRoomIndex])
-        updatedRoom.typing = ""
+        updatedRoom.typing = pendingAutoReplies.length > 0 ? (updatedRoom.autoReplySender || "对方") + "正在输入..." : ""
         replaceRoom(currentRoomIndex, updatedRoom)
+
+        if (pendingAutoReplies.length > 0) {
+            autoReplyTimer.interval = 1400 + Math.floor(Math.random() * 1100)
+            autoReplyTimer.restart()
+        }
     }
 
     function triggerTyping() {
