@@ -5,14 +5,20 @@ import QtQuick.Layouts
 Rectangle {
     id: root
 
-    property var currentRoom: ({})
     property var messages: []
     property int currentRoomIndex: 0
     property int roomCount: 0
     property bool compactMode: false
     property bool roomListVisible: false
     property string searchText: ""
+    property string roomTitle: ""
+    property string roomTopic: ""
+    property string pinnedText: ""
+    property string typingText: ""
+    property string draftTextValue: ""
+    property var replyTarget: null
     property int jumpToMessageId: -1
+    property int scrollToBottomToken: 0
     property color cardColor: "#ffffff"
     property color cardRaisedColor: "#f1f3f6"
     property color borderColor: "#d7dce3"
@@ -22,8 +28,10 @@ Rectangle {
     property color selfBubbleColor: "#dfe8f5"
 
     signal backRequested()
+    signal deleteRequested(int messageId)
     signal draftChanged(string text)
     signal reactionToggled(int messageId, string emoji)
+    signal retryRequested(int messageId)
     signal replyRequested(var message)
     signal replyCleared()
     signal searchEdited(string text)
@@ -87,7 +95,7 @@ Rectangle {
                             elide: Text.ElideRight
                             font.pixelSize: 21
                             font.weight: Font.DemiBold
-                            text: currentRoom.title || "未命名会话"
+                            text: root.roomTitle || "未命名会话"
                         }
 
                         Label {
@@ -95,7 +103,7 @@ Rectangle {
                             color: mutedTextColor
                             elide: Text.ElideRight
                             font.pixelSize: 12
-                            text: currentRoom.topic || ""
+                            text: root.roomTopic || ""
                         }
                     }
 
@@ -172,8 +180,8 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: currentRoom.pinned ? 40 : 0
-            visible: !!currentRoom.pinned
+            Layout.preferredHeight: root.pinnedText ? 40 : 0
+            visible: !!root.pinnedText
             radius: 12
             color: cardRaisedColor
             border.color: borderColor
@@ -186,7 +194,7 @@ Rectangle {
                 elide: Text.ElideRight
                 font.pixelSize: 12
                 verticalAlignment: Text.AlignVCenter
-                text: currentRoom.pinned || ""
+                text: root.pinnedText
             }
         }
 
@@ -200,11 +208,14 @@ Rectangle {
             textColor: root.textColor
             messages: root.messages
             searchText: root.searchText
+            scrollToBottomToken: root.scrollToBottomToken
             jumpToMessageId: root.jumpToMessageId
 
             onJumpHandled: root.jumpRequested(-1)
+            onDeleteSelected: messageId => root.deleteRequested(messageId)
             onReplySelected: message => root.replyRequested(message)
             onReactionSelected: (messageId, emoji) => root.reactionToggled(messageId, emoji)
+            onRetrySelected: messageId => root.retryRequested(messageId)
             onRequestJumpToMessage: messageId => root.jumpRequested(messageId)
         }
 
@@ -212,14 +223,14 @@ Rectangle {
             Layout.fillWidth: true
             color: mutedTextColor
             font.pixelSize: 12
-            text: currentRoom.typing || ""
-            visible: !!currentRoom.typing
+            text: root.typingText
+            visible: !!root.typingText
         }
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: currentRoom.replyTo ? 56 : 0
-            visible: !!currentRoom.replyTo
+            Layout.preferredHeight: root.replyTarget ? 56 : 0
+            visible: !!root.replyTarget
             radius: 12
             color: cardRaisedColor
             border.color: borderColor
@@ -245,7 +256,7 @@ Rectangle {
                         color: textColor
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
-                        text: qsTr("回复 %1").arg(currentRoom.replyTo ? currentRoom.replyTo.sender : "")
+                        text: qsTr("回复 %1").arg(root.replyTarget ? root.replyTarget.sender : "")
                     }
 
                     Label {
@@ -253,7 +264,7 @@ Rectangle {
                         color: mutedTextColor
                         font.pixelSize: 12
                         elide: Text.ElideRight
-                        text: currentRoom.replyTo ? ((currentRoom.replyTo.text && currentRoom.replyTo.text.length > 0) ? currentRoom.replyTo.text : qsTr("[%1]").arg(currentRoom.replyTo.attachmentName || currentRoom.replyTo.contentType)) : ""
+                        text: root.replyTarget ? ((root.replyTarget.text && root.replyTarget.text.length > 0) ? root.replyTarget.text : qsTr("[%1]").arg(root.replyTarget.attachmentName || root.replyTarget.contentType)) : ""
                     }
                 }
 
@@ -265,11 +276,12 @@ Rectangle {
         }
 
         MessageInput {
+            id: messageInput
             Layout.fillWidth: true
             Layout.minimumHeight: 124
             Layout.preferredHeight: 124
             borderColor: root.borderColor
-            draft: currentRoom.draft || ""
+            draft: root.draftTextValue
             mutedTextColor: root.mutedTextColor
             textColor: root.textColor
 
@@ -282,5 +294,10 @@ Rectangle {
     onSearchTextChanged: {
         if (searchField.text !== searchText)
             searchField.text = searchText
+    }
+
+    function updateDraftText(text) {
+        if (messageInput.draft !== text)
+            messageInput.draft = text
     }
 }

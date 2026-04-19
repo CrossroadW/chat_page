@@ -17,6 +17,7 @@ Item {
     property string contentType: "text"
     property string attachmentName: ""
     property url attachmentUrl: ""
+    property string sendState: "sent"
     property bool highlighted: false
     property var replyTo: null
     property var reactions: []
@@ -30,6 +31,8 @@ Item {
     property real maxBubbleWidth: Math.min(width * 0.72, 720)
 
     signal reactionChosen(int messageId, string emoji)
+    signal deleteClicked(int messageId)
+    signal retryClicked(int messageId)
     signal replyClicked(var message)
     signal replyJumpRequested(int fromMessageId, int targetMessageId)
 
@@ -171,7 +174,7 @@ Item {
                     font.pixelSize: 15
                     implicitWidth: 30
                     implicitHeight: 28
-                    onClicked: emojiPicker.open()
+                    onClicked: moreMenu.popup()
 
                     background: Rectangle {
                         radius: 10
@@ -304,24 +307,48 @@ Item {
                         radius: 12
                         color: "#f4f6f9"
                         border.color: "#d7dce3"
-                        implicitHeight: previewImage.status === Image.Ready ? Math.min(268, previewImage.paintedHeight + 52) : 148
+                        implicitHeight: 248
 
-                        Column {
+                        ColumnLayout {
                             anchors.fill: parent
                             anchors.margins: 8
                             spacing: 8
 
-                            Image {
-                                id: previewImage
-                                width: Math.min(maxBubbleWidth - 36, 320)
-                                height: status === Image.Ready ? Math.min(220, paintedHeight) : 92
-                                fillMode: Image.PreserveAspectFit
-                                source: attachmentUrl
-                                sourceSize.width: 640
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 180
+                                radius: 10
+                                color: "#e9edf2"
+                                clip: true
+
+                                Image {
+                                    id: previewImage
+                                    anchors.fill: parent
+                                    anchors.margins: 4
+                                    fillMode: Image.PreserveAspectFit
+                                    source: root.contentType === "image" && root.attachmentUrl ? root.attachmentUrl.toString() : ""
+                                    sourceSize.width: 960
+                                    cache: false
+                                    asynchronous: true
+                                }
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    visible: previewImage.status === Image.Loading
+                                    color: mutedTextColor
+                                    text: qsTr("图片加载中...")
+                                }
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    visible: previewImage.status === Image.Error
+                                    color: mutedTextColor
+                                    text: qsTr("图片加载失败")
+                                }
                             }
 
                             RowLayout {
-                                width: previewImage.width
+                                Layout.fillWidth: true
                                 spacing: 6
 
                                 Rectangle {
@@ -537,6 +564,28 @@ Item {
                             onTapped: Qt.openUrlExternally(attachmentUrl)
                         }
                     }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: isSelf
+                        spacing: 8
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+
+                        Label {
+                            color: sendState === "failed" ? "#c25757" : mutedTextColor
+                            font.pixelSize: 11
+                            text: sendState === "sending" ? qsTr("发送中...") : (sendState === "failed" ? qsTr("发送失败") : qsTr("已发送"))
+                        }
+
+                        Button {
+                            visible: sendState === "failed"
+                            text: qsTr("重试")
+                            onClicked: root.retryClicked(root.messageId)
+                        }
+                    }
                 }
             }
 
@@ -589,6 +638,45 @@ Item {
         onEmojiSelected: emoji => root.reactionChosen(root.messageId, emoji)
     }
 
+    Menu {
+        id: moreMenu
+
+        MenuItem {
+            text: qsTr("回复")
+            onTriggered: root.replyClicked({
+                id: root.messageId,
+                sender: root.sender,
+                text: root.text,
+                contentType: root.contentType,
+                attachmentName: root.attachmentName
+            })
+        }
+
+        MenuItem {
+            text: qsTr("添加表情反馈")
+            onTriggered: emojiPicker.open()
+        }
+
+        MenuItem {
+            text: qsTr("删除这条消息")
+            onTriggered: root.deleteClicked(root.messageId)
+        }
+
+        MenuItem {
+            enabled: root.isSelf && root.sendState === "failed"
+            text: qsTr("重试发送")
+            onTriggered: root.retryClicked(root.messageId)
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            enabled: root.contentType !== "text" && !!root.attachmentUrl
+            text: qsTr("外部打开附件")
+            onTriggered: Qt.openUrlExternally(root.attachmentUrl)
+        }
+    }
+
     Popup {
         id: imagePreview
 
@@ -639,23 +727,34 @@ Item {
                 color: "#f4f6f9"
                 radius: 14
                 border.color: "#d7dce3"
+                clip: true
 
-                Flickable {
+                Item {
                     anchors.fill: parent
                     anchors.margins: 8
-                    clip: true
-                    contentWidth: Math.max(width, previewLarge.implicitWidth)
-                    contentHeight: Math.max(height, previewLarge.implicitHeight)
 
                     Image {
                         id: previewLarge
-                        anchors.centerIn: parent
-                        source: root.attachmentUrl
+                        anchors.fill: parent
                         fillMode: Image.PreserveAspectFit
+                        source: imagePreview.visible && root.contentType === "image" && root.attachmentUrl ? root.attachmentUrl.toString() : ""
                         sourceSize.width: 1800
-                        width: Math.min(parent.width, implicitWidth > 0 ? implicitWidth : parent.width)
-                        height: Math.min(parent.height, implicitHeight > 0 ? implicitHeight : parent.height)
                         cache: false
+                        asynchronous: true
+                    }
+
+                    Label {
+                        anchors.centerIn: parent
+                        visible: previewLarge.status === Image.Loading
+                        color: root.mutedTextColor
+                        text: qsTr("图片加载中...")
+                    }
+
+                    Label {
+                        anchors.centerIn: parent
+                        visible: previewLarge.status === Image.Error
+                        color: root.mutedTextColor
+                        text: qsTr("无法预览该图片")
                     }
                 }
             }

@@ -20,25 +20,9 @@ Item {
     property int currentRoomIndex: 0
     property int nextMessageId: 12
     property int jumpToMessageId: -1
-
-    readonly property var currentRoom: roomsData.length > 0 ? roomsData[currentRoomIndex] : ({})
-    readonly property var currentMessages: {
-        if (!roomsData.length)
-            return []
-
-        var messages = currentRoom.messages
-        if (!searchText)
-            return messages
-
-        var lowered = searchText.toLowerCase()
-        return messages.filter(function (message) {
-            return (message.text || "").toLowerCase().indexOf(lowered) !== -1
-                || (message.sender || "").toLowerCase().indexOf(lowered) !== -1
-                || (message.meta || "").toLowerCase().indexOf(lowered) !== -1
-                || (message.attachmentName || "").toLowerCase().indexOf(lowered) !== -1
-                || (message.reactions || []).some(function (reaction) { return reaction.emoji.indexOf(lowered) !== -1 })
-        })
-    }
+    property int scrollToBottomToken: 0
+    property var currentRoom: ({})
+    property var currentMessages: []
 
     property var roomsData: [
         {
@@ -118,10 +102,56 @@ Item {
         return String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0")
     }
 
+    function refreshCurrentRoomData() {
+        if (!roomsData.length || currentRoomIndex < 0 || currentRoomIndex >= roomsData.length) {
+            currentRoom = ({})
+            currentMessages = []
+            return
+        }
+
+        var room = roomsData[currentRoomIndex]
+        var messages = room.messages || []
+        currentRoom = room
+
+        if (!searchText) {
+            currentMessages = messages
+            return
+        }
+
+        var lowered = searchText.toLowerCase()
+        currentMessages = messages.filter(function (message) {
+            return (message.text || "").toLowerCase().indexOf(lowered) !== -1
+                || (message.sender || "").toLowerCase().indexOf(lowered) !== -1
+                || (message.meta || "").toLowerCase().indexOf(lowered) !== -1
+                || (message.attachmentName || "").toLowerCase().indexOf(lowered) !== -1
+                || (message.reactions || []).some(function (reaction) { return reaction.emoji.indexOf(lowered) !== -1 })
+        })
+    }
+
     function replaceRoom(index, room) {
         var rooms = roomsData.slice()
         rooms[index] = room
         roomsData = rooms
+    }
+
+    function updateMessageInCurrentRoom(messageId, updater) {
+        if (!roomsData.length)
+            return
+
+        var room = Object.assign({}, roomsData[currentRoomIndex])
+        var messages = (room.messages || []).slice()
+
+        for (var i = 0; i < messages.length; ++i) {
+            if (messages[i].id !== messageId)
+                continue
+
+            var updated = Object.assign({}, messages[i])
+            updater(updated)
+            messages[i] = updated
+            room.messages = messages
+            replaceRoom(currentRoomIndex, room)
+            return
+        }
     }
 
     function selectRoom(index) {
@@ -170,11 +200,44 @@ Item {
         replaceRoom(currentRoomIndex, room)
     }
 
+    function deleteMessage(messageId) {
+        if (!roomsData.length)
+            return
+
+        var room = Object.assign({}, roomsData[currentRoomIndex])
+        var messages = []
+        var oldMessages = room.messages || []
+
+        for (var i = 0; i < oldMessages.length; ++i) {
+            if (oldMessages[i].id !== messageId)
+                messages.push(oldMessages[i])
+        }
+
+        room.messages = messages
+
+        if (room.replyTo && room.replyTo.id === messageId)
+            room.replyTo = null
+
+        if (messages.length > 0) {
+            var last = messages[messages.length - 1]
+            room.subtitle = last.attachmentName || last.text || room.subtitle
+        } else {
+            room.subtitle = qsTr("暂无消息")
+        }
+
+        replaceRoom(currentRoomIndex, room)
+    }
+
     function jumpToMessage(messageId) {
         jumpToMessageId = messageId
     }
 
-    function appendMessage(roomIndex, sender, role, meta, text, contentType, attachmentName, attachmentUrl, replyTo) {
+    function requestScrollToBottom(roomIndex) {
+        if (roomIndex === currentRoomIndex)
+            scrollToBottomToken += 1
+    }
+
+    function appendMessage(roomIndex, sender, role, meta, text, contentType, attachmentName, attachmentUrl, replyTo, sendState) {
         if (roomIndex < 0 || roomIndex >= roomsData.length)
             return
 
@@ -192,6 +255,7 @@ Item {
             attachmentName: attachmentName || "",
             attachmentUrl: attachmentUrl || "",
             replyTo: replyTo || null,
+            sendState: sendState || "sent",
             reactions: []
         })
         room.messages = messages
@@ -201,6 +265,26 @@ Item {
             room.unread = (room.unread || 0) + 1
 
         replaceRoom(roomIndex, room)
+        requestScrollToBottom(roomIndex)
+    }
+
+    function shouldFailOutgoing(text, attachmentName) {
+        return (text || "").indexOf("!fail") === 0 || (attachmentName || "").toLowerCase().indexOf("fail") !== -1
+    }
+
+    function finalizeSendState(messageId, failed) {
+        updateMessageInCurrentRoom(messageId, function (message) {
+            message.sendState = failed ? "failed" : "sent"
+        })
+    }
+
+    function scheduleSendCompletion(messageId, failed) {
+        var timer = Qt.createQmlObject('import QtQuick; Timer { interval: 850; repeat: false }', chatPage)
+        timer.triggered.connect(function () {
+            chatPage.finalizeSendState(messageId, failed)
+            timer.destroy()
+        })
+        timer.start()
     }
 
     function sendAttachment(kind, fileUrl, fileName) {
@@ -212,7 +296,9 @@ Item {
         var replyTo = room.replyTo || null
         room.replyTo = null
         replaceRoom(currentRoomIndex, room)
-        appendMessage(currentRoomIndex, "你", "self", meta, "", kind, fileName, fileUrl, replyTo)
+        var messageId = nextMessageId
+        appendMessage(currentRoomIndex, "你", "self", meta, "", kind, fileName, fileUrl, replyTo, "sending")
+        scheduleSendCompletion(messageId, shouldFailOutgoing("", fileName))
     }
 
     function toggleReaction(messageId, emoji) {
@@ -273,8 +359,22 @@ Item {
         room.replyTo = null
         replaceRoom(currentRoomIndex, room)
 
+        var shouldFail = shouldFailOutgoing(text.trim(), "")
         appendMessage(currentRoomIndex, "你", "self", "发送", text.trim(), "text", "", "", replyTo)
-        autoReplyTimer.restart()
+        var messageId = nextMessageId - 1
+        updateMessageInCurrentRoom(messageId, function (message) {
+            message.sendState = "sending"
+        })
+        scheduleSendCompletion(messageId, shouldFail)
+        if (!shouldFail)
+            autoReplyTimer.restart()
+    }
+
+    function retryMessage(messageId) {
+        updateMessageInCurrentRoom(messageId, function (message) {
+            message.sendState = "sending"
+        })
+        scheduleSendCompletion(messageId, false)
     }
 
     function sendDemoReply() {
@@ -287,7 +387,7 @@ Item {
             return
 
         var reply = replies[Math.floor(Math.random() * replies.length)]
-        appendMessage(currentRoomIndex, room.autoReplySender || "助手", "other", room.autoReplyMeta || "回复", reply, "text", "", "", null)
+        appendMessage(currentRoomIndex, room.autoReplySender || "助手", "other", room.autoReplyMeta || "回复", reply, "text", "", "", null, "sent")
 
         var updatedRoom = Object.assign({}, roomsData[currentRoomIndex])
         updatedRoom.typing = ""
@@ -304,6 +404,10 @@ Item {
     }
 
     onCompactModeChanged: roomListVisible = !compactMode
+    onRoomsDataChanged: refreshCurrentRoomData()
+    onCurrentRoomIndexChanged: refreshCurrentRoomData()
+    onSearchTextChanged: refreshCurrentRoomData()
+    Component.onCompleted: refreshCurrentRoomData()
 
     Timer {
         id: autoReplyTimer
@@ -346,6 +450,7 @@ Item {
         }
 
         TimelineView {
+            id: timelineView
             Layout.fillHeight: true
             Layout.fillWidth: true
             visible: !chatPage.compactMode || !chatPage.roomListVisible
@@ -354,21 +459,28 @@ Item {
             cardColor: chatPage.panelColor
             cardRaisedColor: chatPage.subtleColor
             compactMode: chatPage.compactMode
-            currentRoom: chatPage.currentRoom
             currentRoomIndex: chatPage.currentRoomIndex
             messages: chatPage.currentMessages
             mutedTextColor: chatPage.mutedTextColor
+            pinnedText: chatPage.currentRoom.pinned || ""
+            replyTarget: chatPage.currentRoom.replyTo || null
+            roomTitle: chatPage.currentRoom.title || ""
+            roomTopic: chatPage.currentRoom.topic || ""
             roomCount: chatPage.roomsData.length
             roomListVisible: chatPage.roomListVisible
             searchText: chatPage.searchText
             selfBubbleColor: chatPage.selfBubbleColor
+            scrollToBottomToken: chatPage.scrollToBottomToken
             textColor: chatPage.textColor
+            typingText: chatPage.currentRoom.typing || ""
 
             onAttachmentSelected: (kind, fileUrl, fileName) => chatPage.sendAttachment(kind, fileUrl, fileName)
             onBackRequested: chatPage.roomListVisible = true
+            onDeleteRequested: messageId => chatPage.deleteMessage(messageId)
             onJumpRequested: messageId => chatPage.jumpToMessage(messageId)
             onReplyRequested: message => chatPage.setReplyTarget(message)
             onReplyCleared: chatPage.clearReplyTarget()
+            onRetryRequested: messageId => chatPage.retryMessage(messageId)
             onDraftChanged: text => chatPage.updateDraft(text)
             onReactionToggled: (messageId, emoji) => chatPage.toggleReaction(messageId, emoji)
             onSearchEdited: text => chatPage.searchText = text
@@ -378,6 +490,17 @@ Item {
             }
 
             jumpToMessageId: chatPage.jumpToMessageId
+
+            Component.onCompleted: timelineView.updateDraftText(chatPage.currentRoom.draft || "")
+            Connections {
+                target: chatPage
+                function onCurrentRoomChanged() {
+                    timelineView.updateDraftText(chatPage.currentRoom.draft || "")
+                }
+                function onRoomsDataChanged() {
+                    timelineView.updateDraftText(chatPage.currentRoom.draft || "")
+                }
+            }
         }
     }
 }

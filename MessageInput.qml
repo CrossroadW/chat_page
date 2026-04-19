@@ -42,6 +42,15 @@ Rectangle {
         return parts.length ? parts[parts.length - 1] : normalized
     }
 
+    function detectAttachmentKind(path) {
+        var lower = String(path).toLowerCase()
+        if (lower.match(/\.(png|jpg|jpeg|bmp|webp|gif)$/))
+            return "image"
+        if (lower.match(/\.(mp4|mov|avi|mkv|webm|m4v)$/))
+            return "video"
+        return "file"
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 10
@@ -201,38 +210,22 @@ Rectangle {
         y: attachButton.y - height - 6
 
         MenuItem {
-            text: qsTr("发送图片")
-            onTriggered: imageDialog.open()
-        }
-        MenuItem {
-            text: qsTr("发送文件")
-            onTriggered: fileDialog.open()
-        }
-        MenuItem {
-            text: qsTr("发送视频")
-            onTriggered: videoDialog.open()
+            text: qsTr("发送附件")
+            onTriggered: attachmentDialog.open()
         }
     }
 
     FileDialog {
-        id: imageDialog
-        title: qsTr("选择图片")
-        nameFilters: [qsTr("图片文件 (*.png *.jpg *.jpeg *.bmp *.webp *.gif)")]
-        onAccepted: root.attachmentSelected("image", selectedFile, root.basename(selectedFile))
-    }
-
-    FileDialog {
-        id: fileDialog
-        title: qsTr("选择文件")
-        nameFilters: [qsTr("所有文件 (*.*)")]
-        onAccepted: root.attachmentSelected("file", selectedFile, root.basename(selectedFile))
-    }
-
-    FileDialog {
-        id: videoDialog
-        title: qsTr("选择视频")
-        nameFilters: [qsTr("视频文件 (*.mp4 *.mov *.avi *.mkv *.webm)")]
-        onAccepted: root.attachmentSelected("video", selectedFile, root.basename(selectedFile))
+        id: attachmentDialog
+        title: qsTr("选择附件")
+        nameFilters: [
+            qsTr("支持的附件 (*.png *.jpg *.jpeg *.bmp *.webp *.gif *.mp4 *.mov *.avi *.mkv *.webm *.m4v *.pdf *.txt *.zip *.rar *.*)"),
+            qsTr("所有文件 (*.*)")
+        ]
+        onAccepted: {
+            var kind = root.detectAttachmentKind(selectedFile)
+            root.attachmentSelected(kind, selectedFile, root.basename(selectedFile))
+        }
     }
 
     EmojiPicker {
